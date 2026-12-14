@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-Surveille les connexions de tes potes sur les clusters 42
-et t'envoie une notif ntfy quand ils se connectent / déconnectent.
-
-Variables d'environnement (à mettre dans les Secrets GitHub) :
-  FT_CLIENT_ID      UID de ton application OAuth 42
-  FT_CLIENT_SECRET  SECRET de ton application OAuth 42
-  FRIENDS           logins séparés par des virgules, ex: "mgueroul,autrelogin"
-  NTFY_TOPIC        nom de ton topic ntfy (long et aléatoire !)
-Optionnel :
-  NOTIFY_LOGOUT     "0" pour ne pas être notifié des déconnexions (défaut: 1)
-  STATE_FILE        chemin du fichier d'état (défaut: state.json)
-"""
 
 import json
 import os
@@ -23,6 +10,8 @@ import urllib.request
 
 API = "https://api.intra.42.fr"
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
+# Sans User-Agent explicite, Cloudflare (devant l'API 42) bloque "Python-urllib" en 403
+USER_AGENT = "42-cluster-notif/1.0 (+https://github.com)"
 
 
 def env(name, required=True, default=None):
@@ -36,8 +25,10 @@ def http(method, url, data=None, headers=None, retries=3):
     body = None
     if data is not None:
         body = urllib.parse.urlencode(data).encode() if isinstance(data, dict) else data
+    all_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    all_headers.update(headers or {})
     for attempt in range(retries):
-        req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+        req = urllib.request.Request(url, data=body, method=method, headers=all_headers)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 return r.read()
@@ -46,6 +37,9 @@ def http(method, url, data=None, headers=None, retries=3):
             if e.code == 429 or e.code >= 500:
                 time.sleep(2 * (attempt + 1))
                 continue
+            if e.code != 404:
+                detail = e.read()[:300].decode("utf-8", "replace")
+                print(f"[erreur] HTTP {e.code} sur {url.split('?')[0]} : {detail}")
             raise
         except urllib.error.URLError:
             time.sleep(2 * (attempt + 1))
