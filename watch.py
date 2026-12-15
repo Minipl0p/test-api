@@ -30,7 +30,7 @@ def http(method, url, data=None, headers=None, retries=3):
     for attempt in range(retries):
         req = urllib.request.Request(url, data=body, method=method, headers=all_headers)
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=30) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             # 429 = trop de requêtes, 5xx = API 42 qui tousse -> on réessaie
@@ -41,9 +41,15 @@ def http(method, url, data=None, headers=None, retries=3):
                 detail = e.read()[:300].decode("utf-8", "replace")
                 print(f"[erreur] HTTP {e.code} sur {url.split('?')[0]} : {detail}")
             raise
-        except urllib.error.URLError:
-            time.sleep(2 * (attempt + 1))
-    raise RuntimeError(f"échec après {retries} tentatives : {url}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            # réseau lent / API 42 qui ne répond pas -> on réessaie
+            print(f"[warn] tentative {attempt + 1}/{retries} échouée ({type(e).__name__}) : {url.split('?')[0]}")
+            time.sleep(3 * (attempt + 1))
+    raise NetworkError(f"échec après {retries} tentatives : {url.split('?')[0]}")
+
+
+class NetworkError(Exception):
+    pass
 
 
 def get_token(client_id, client_secret):
@@ -125,4 +131,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except NetworkError as e:
+        # API 42 injoignable : on garde l'ancien état et on retentera au prochain run,
+        # sans marquer le run en échec (pas de mail d'erreur GitHub pour rien)
+        print(f"[warn] API indisponible, run ignoré : {e}")
+        sys.exit(0)
